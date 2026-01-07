@@ -4,6 +4,8 @@
 *.swp
 *.swn
 *.pyc
+*.whl
+*hip*
 
 build/
 objs/

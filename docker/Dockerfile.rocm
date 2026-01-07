@@ -1,0 +1,78 @@
+# ROCm-based Dockerfile for building MinkowskiEngine wheel
+# Matches your mmdetection3d environment: ROCm 7.1.1 + Python 3.10 + PyTorch 2.9.1
+FROM rocm/pytorch:rocm7.1.1_ubuntu22.04_py3.10_pytorch_release_2.9.1
+
+# Set environment variables for ROCm
+ENV ROCM_PATH=/opt/rocm
+ENV HIP_PLATFORM=amd
+ENV HIP_VISIBLE_DEVICES=all
+ENV PYTORCH_ROCM_ARCH="gfx908;gfx90a;gfx942;gfx950;gfx1030;gfx1100;gfx1101;gfx1200;gfx1201;gfx1151;gfx1150"
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    ninja-build \
+    cmake \
+    git \
+    libopenblas-dev \
+    python3-dev \
+    python3-pip \
+    pybind11-dev \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install ROCm development packages
+RUN apt-get update && apt-get install -y \
+    rocm-dev \
+    hipblas-dev \
+    hipsparse-dev \
+    hiprand-dev \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create CUDA compatibility headers for ROCm compilation
+RUN mkdir -p /tmp/cuda_compat && \
+    cd /tmp/cuda_compat && \
+    echo "#include <hipblas.h>" > cublas_v2.h && \
+    echo "#include <hipsparse.h>" > cusparse.h && \
+    echo "#include <hipsparse.h>" > cusparse_v2.h && \
+    echo "#include <hiprand.h>" > curand.h && \
+    echo "#include <hip/hip_runtime.h>" > cuda.h && \
+    echo "#include <hip/hip_runtime.h>" > cuda_runtime.h && \
+    echo "#include <hip/driver_types.h>" > driver_types.h && \
+    echo "#include <hip/hip_runtime_api.h>" > cuda_runtime_api.h && \
+    mkdir -p nvtx3 && \
+    echo "// Stub nvtx header for ROCm compatibility" > nvtx3/nvToolsExt.h && \
+    cp -r * /opt/rocm/include/
+
+# Install pytest for testing
+RUN pip install pytest
+
+# Set working directory
+WORKDIR /workspace
+
+# Copy MinkowskiEngine source (including test files)
+COPY . /workspace/MinkowskiEngine/
+
+# Build MinkowskiEngine wheel with ROCm support
+RUN cd /workspace/MinkowskiEngine && \
+    python setup.py bdist_wheel --force_rocm --rocm_home=/opt/rocm --blas=openblas \
+    --blas_include_dirs=/opt/rocm/include \
+    --blas_library_dirs=/opt/rocm/lib
+
+# Verify the wheel was created
+RUN ls -la /workspace/MinkowskiEngine/dist/
+
+# Install the wheel and run tests
+RUN cd /workspace/MinkowskiEngine && \
+    pip install dist/*.whl && \
+    python -c "import MinkowskiEngine as ME; print(f'✅ Wheel installed successfully: {ME.__version__}')" && \
+    python test_compiled_wheel.py --dist-dir=/workspace/MinkowskiEngine/dist
+
+# Run comprehensive tests
+RUN cd /workspace/MinkowskiEngine && \
+    python -m pytest tests/python/test_extensions.py -v && \
+    python -m pytest tests/python/test_wheel_functionality.py -v
+
+# Command to extract wheel (will be overridden when running)
+CMD ["bash", "-c", "cp /workspace/MinkowskiEngine/dist/*.whl /output/"]
